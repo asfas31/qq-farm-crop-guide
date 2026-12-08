@@ -54,25 +54,19 @@
   <section class="panel active" id="panel-rank" role="tabpanel" aria-labelledby="tab-rank">
     <div class="stats" id="stat-cards"></div>
 
-    <!-- 散点图：整行宽幅，避免挤在侧栏里看不清重叠 -->
+    <!-- 图表：两种视角，默认「等级阶梯」因为散点在这份数据上会挤成一条线 -->
     <div class="card scatter-card">
       <div class="card-head">
-        <h2>经验 × 利润分布</h2>
-        <span class="hint" style="margin:0">气泡越大 = 同坐标重叠的作物越多</span>
+        <h2>收益曲线</h2>
+        <div class="chart-tabs" role="group" aria-label="图表视角">
+          <button class="chart-tab active" data-chart="step" aria-pressed="true">等级阶梯</button>
+          <button class="chart-tab" data-chart="quad" aria-pressed="false">性价比分布</button>
+        </div>
       </div>
       <div class="scatter-wrap">
         <canvas id="scatter" width="1200" height="420"></canvas>
       </div>
-      <div class="scatter-legend">
-        <span class="lg"><i class="dot" style="background:#c9b896"></i>普通</span>
-        <span class="lg"><i class="dot" style="background:#7fa6e8"></i>优良</span>
-        <span class="lg"><i class="dot" style="background:#9b7fe0"></i>稀有</span>
-        <span class="lg"><i class="dot" style="background:#d1a21e"></i>传说</span>
-        <span class="sep"></span>
-        <span class="lg"><i class="dot hollow"></i>未解锁</span>
-        <span class="sep"></span>
-        <span class="tip-text">悬停看详情，点击跳到测算</span>
-      </div>
+      <div class="scatter-legend" id="chart-legend"></div>
     </div>
 
     <div class="toolbar">

@@ -529,8 +529,33 @@ tr:nth-child(3) > td > .rank-badge { background: linear-gradient(135deg, #e0a878
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .card-head h2 { margin: 0; }
 .hint { margin: 8px 0 0; font-size: 11px; color: var(--ui-subtle); }
-/* ===== 散点图：独立整行，给足高度与宽度 ===== */
+/* ===== 散点图 / 图表：独立整行，给足高度与宽度 ===== */
 .scatter-card { margin-bottom: 12px; }
+
+/* 图表视角切换：分段控件样式 */
+.chart-tabs {
+  display: inline-flex; gap: 2px; padding: 2px;
+  background: var(--ui-surface-soft);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--r-pill);
+}
+.chart-tab {
+  border: 0; background: transparent; cursor: pointer;
+  padding: 4px 11px; border-radius: var(--r-pill);
+  font-size: 11.5px; font-weight: 600; color: var(--ui-muted);
+  transition: background var(--t-fast) ease, color var(--t-fast) ease, transform var(--t-fast) var(--ease-out);
+  white-space: nowrap;
+}
+.chart-tab:hover { color: var(--ui-ink); }
+.chart-tab.active {
+  background: var(--ui-primary-fill); color: #fff;
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--ui-primary) 55%, transparent);
+}
+.chart-tab:active { transform: scale(.96); }
+@media (max-width: 720px) {
+  .chart-tabs { width: 100%; margin-top: 6px; }
+  .chart-tab { flex: 1 1 0; text-align: center; }
+}
 .scatter-wrap { position: relative; }
 .scatter-wrap canvas { width: 100%; height: auto; display: block; border-radius: var(--r-ctl); }
 .scatter-legend {
@@ -548,13 +573,11 @@ tr:nth-child(3) > td > .rank-badge { background: linear-gradient(135deg, #e0a878
   border: 1.2px dashed var(--ui-subtle);
 }
 .scatter-legend .sep { width: 1px; height: 12px; background: var(--ui-border); flex: 0 0 auto; }
-.scatter-legend .tip-text { white-space: nowrap; }
 
 @media (max-width: 720px) {
   /* 移动端图例两行排布，不把「悬停看详情」拆断 */
   .scatter-legend { gap: 9px; row-gap: 7px; }
   .scatter-legend .sep { display: none; }
-  .scatter-legend .tip-text { flex: 1 1 100%; }
 }
 
 

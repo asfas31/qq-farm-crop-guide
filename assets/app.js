@@ -485,28 +485,267 @@
     });
   }
 
-  /* ================= 散点图 =================
-   * 数据特征决定了画法：
-   *   1) 234 条只有 94 个唯一坐标，最大处 32 条重叠（140经验/953.33利润）——直接逐点画会糊成一坨
-   *   2) 利润跨度 -496 ~ 40667，线性轴下 99% 的点被压扁在最底部
-   * 对策：
-   *   重叠点合并为一个气泡，半径随数量开平方增长，并标出条数
-   *   点色按稀有度（游戏 rarity_color），一眼看出品质构成
-   *   保留线性轴但按 p99 裁尾，极端值贴边显示（不丢数据、不被它压扁）
+  /* 图表模块（双视图）：由 tools/_chart.js 写入，供 app.js 内联使用 */
+  /* ================= 图表（双视图） =================
+   * 为什么不再只有散点图：
+   * 这份数据里「经验/时」与「利润/时」相关系数 r=0.723（强相关），
+   * 逐点画必然挤成一条对角线，右上角大片空白，读不出信息。
+   * 改为主看「等级阶梯」——横轴等级、纵轴利润/时，画成阶梯状推进，
+   * 每级可种作物里最优的那条台阶一眼可见；散点降为次选视角。
    */
-  const SCATTER_CLIP_P = 0.995;   // 超过 99.5 分位的值贴到边上
 
+  /** 当前图表视角：step（等级阶梯）| quad（性价比分布） */
+  let chartMode = 'step';
+
+  /* ---------- 等级阶梯 ---------- */
+  function drawStepChart(cv, g, cssW, cssH, col) {
+    const data = DATA.filter(c => c.level != null && c.profit != null);
+    if (!data.length) return;
+
+    // 每个等级取「该等级及以下可种」的最优作物，形成一条单调不降的阶梯
+    const levels = [...new Set(data.map(c => c.level))].sort((a, b) => a - b);
+    const steps = [];
+    let best = null;
+    for (const lv of levels) {
+      const atLv = data.filter(c => c.level === lv);
+      const cand = atLv.slice().sort((a, b) => b.profit - a.profit)[0];
+      if (!best || (cand && cand.profit > best.profit)) best = cand || best;
+      steps.push({ lv, best, atLv });
+    }
+
+    const pad = { l: 62, r: 18, t: 26, b: 42 };
+    const iw = cssW - pad.l - pad.r;
+    const ih = cssH - pad.t - pad.b;
+    const lvMin = 1, lvMax = Math.max(...levels);
+    const yMax = Math.max(...steps.map(s => s.best?.profit ?? 0), 1) * 1.08;
+    const yMin = Math.min(0, ...data.map(c => c.profit));
+    const span = (yMax - yMin) || 1;
+
+    const X = lv => pad.l + ((lv - lvMin) / (lvMax - lvMin || 1)) * iw;
+    const Y = v => pad.t + ih - ((v - yMin) / span) * ih;
+
+    // 网格
+    g.strokeStyle = col('--ui-border');
+    g.lineWidth = 1;
+    g.font = '10px ' + col('--sans');
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + (ih / 4) * i;
+      g.beginPath(); g.moveTo(pad.l, y); g.lineTo(cssW - pad.r, y); g.stroke();
+      g.fillStyle = col('--ui-subtle');
+      g.textAlign = 'right'; g.textBaseline = 'middle';
+      g.fillText(fmtShort(yMax - (span / 4) * i), pad.l - 8, y);
+    }
+    // 等级刻度
+    const lvTicks = [1, 50, 100, 150, 200, lvMax].filter(v => v <= lvMax);
+    for (const lv of lvTicks) {
+      const x = X(lv);
+      g.beginPath(); g.moveTo(x, pad.t); g.lineTo(x, pad.t + ih); g.stroke();
+      g.fillStyle = col('--ui-subtle');
+      g.textAlign = 'center'; g.textBaseline = 'top';
+      g.fillText('Lv' + lv, x, pad.t + ih + 8);
+    }
+    // 零线
+    if (yMin < 0) {
+      const y0 = Y(0);
+      g.strokeStyle = col('--ui-border-strong');
+      g.setLineDash([4, 4]);
+      g.beginPath(); g.moveTo(pad.l, y0); g.lineTo(cssW - pad.r, y0); g.stroke();
+      g.setLineDash([]);
+    }
+
+    // 阶梯面：用半透明填充表现「可达到的最高水平」
+    const upCol = col('--ui-primary');
+    g.beginPath();
+    g.moveTo(X(lvMin), Y(yMin));
+    for (const s of steps) if (s.best) g.lineTo(X(s.lv), Y(s.best.profit));
+    g.lineTo(X(lvMax), Y(yMin));
+    g.closePath();
+    const grad = g.createLinearGradient(0, pad.t, 0, pad.t + ih);
+    grad.addColorStop(0, upCol + '38');
+    grad.addColorStop(1, upCol + '05');
+    g.fillStyle = grad;
+    g.fill();
+
+    // 阶梯线
+    g.beginPath();
+    let started = false;
+    let prevY = null;
+    for (const s of steps) {
+      if (!s.best) continue;
+      const x = X(s.lv), y = Y(s.best.profit);
+      if (!started) { g.moveTo(x, y); started = true; }
+      else {
+        if (prevY !== null && prevY !== y) { g.lineTo(x, prevY); }   // 水平台阶
+        g.lineTo(x, y);
+      }
+      prevY = y;
+    }
+    g.strokeStyle = upCol;
+    g.lineWidth = 2.2;
+    g.lineJoin = 'round';
+    g.stroke();
+
+    // 台阶上的作物点：当前等级未解锁的淡化
+    const pts = [];
+    for (const s of steps) {
+      if (!s.best) continue;
+      const c = s.best;
+      const x = X(s.lv), y = Y(c.profit);
+      const open = c.level <= state.myLevel;
+      const r = open ? 4 : 3;
+      pts.push({ x, y, r: Math.max(8, r + 5), c, items: [c] });
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fillStyle = open ? upCol : col('--ui-surface-solid');
+      g.globalAlpha = open ? 0.95 : 0.7;
+      g.fill();
+      g.globalAlpha = 1;
+      g.strokeStyle = open ? col('--ui-surface-solid') : col('--ui-subtle');
+      g.lineWidth = open ? 1.5 : 1.2;
+      if (!open) g.setLineDash([2, 2]);
+      g.stroke();
+      g.setLineDash([]);
+    }
+
+    // 当前等级竖线
+    if (state.myLevel >= lvMin && state.myLevel <= lvMax) {
+      const x = X(state.myLevel);
+      g.strokeStyle = col('--ui-warning');
+      g.lineWidth = 1.5;
+      g.setLineDash([5, 4]);
+      g.beginPath(); g.moveTo(x, pad.t); g.lineTo(x, pad.t + ih); g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = col('--ui-warning');
+      g.font = '600 10px ' + col('--sans');
+      g.textAlign = 'center'; g.textBaseline = 'bottom';
+      g.fillText('我的 Lv' + state.myLevel, x, pad.t - 2);
+    }
+
+    // 标注最高点
+    const top = steps.filter(s => s.best).slice(-1)[0];
+    if (top) {
+      g.fillStyle = col('--ui-muted');
+      g.font = '600 11px ' + col('--sans');
+      g.textAlign = 'right'; g.textBaseline = 'bottom';
+      g.fillText(top.best.name, X(top.lv) - 6, Y(top.best.profit) - 6);
+    }
+
+    cv._agg = pts;
+  }
+
+  /* ---------- 性价比分布（经验 vs 利润/经验比） ---------- */
+  function drawQuadChart(cv, g, cssW, cssH, col) {
+    const list = filtered().filter(c => c.exp > 0 && c.profit != null);
+    if (!list.length) return;
+
+    const pad = { l: 66, r: 18, t: 26, b: 42 };
+    const iw = cssW - pad.l - pad.r;
+    const ih = cssH - pad.t - pad.b;
+
+    const items = list.map(c => ({ c, x: c.exp, y: c.profit / c.exp }));
+    const xs = items.map(i => i.x).sort((a, b) => a - b);
+    const ys = items.map(i => i.y).sort((a, b) => a - b);
+    const q = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(arr.length * p))];
+    const xMax = q(xs, .995) * 1.1 || 1;
+    const yMax = q(ys, .99) * 1.15 || 1;
+    const yMin = Math.min(0, ys[0]);
+    const X = v => pad.l + (Math.min(v, xMax) / xMax) * iw;
+    const Y = v => pad.t + ih - ((Math.min(Math.max(v, yMin), yMax) - yMin) / ((yMax - yMin) || 1)) * ih;
+
+    g.font = '10px ' + col('--sans');
+    g.strokeStyle = col('--ui-border');
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + (ih / 4) * i;
+      g.beginPath(); g.moveTo(pad.l, y); g.lineTo(cssW - pad.r, y); g.stroke();
+      g.fillStyle = col('--ui-subtle');
+      g.textAlign = 'right'; g.textBaseline = 'middle';
+      g.fillText(fmtShort(yMax - ((yMax - yMin) / 4) * i), pad.l - 8, y);
+    }
+    for (let i = 0; i <= 4; i++) {
+      const x = pad.l + (iw / 4) * i;
+      g.beginPath(); g.moveTo(x, pad.t); g.lineTo(x, pad.t + ih); g.stroke();
+      g.fillStyle = col('--ui-subtle');
+      g.textAlign = 'center'; g.textBaseline = 'top';
+      g.fillText(fmtShort((xMax / 4) * i), x, pad.t + ih + 8);
+    }
+
+    const RAR = {
+      1: col('--scatter-rar-1'), 2: col('--scatter-rar-2'),
+      3: col('--scatter-rar-3'), 4: col('--scatter-rar-4'),
+    };
+    const RAR_HEX = { 1: col('--scatter-rar-1'), 2: col('--scatter-rar-2'), 3: col('--scatter-rar-3'), 4: col('--scatter-rar-4') };
+    const inkOnLight = col('--scatter-ink-on-light');
+    const upCol = col('--ui-primary');
+    const dnCol = col('--ui-danger');
+
+    // 聚合
+    const groups = new Map();
+    for (const it of items) {
+      const k = `${it.x}|${it.y.toFixed(2)}`;
+      if (!groups.has(k)) groups.set(k, { x: it.x, y: it.y, items: [] });
+      groups.get(k).items.push(it.c);
+    }
+    const agg = [];
+    for (const grp of groups.values()) {
+      const n = grp.items.length;
+      const locked = grp.items.every(c => !unlocked(c));
+      const r = Math.min(13, 4 + Math.sqrt(n - 1) * 1.5);
+      let color = upCol;
+      if (locked) color = col('--ui-subtle');
+      else color = RAR[Math.max(...grp.items.map(c => c.rarity ?? 1))] || upCol;
+      if (!locked && grp.y < 0) color = dnCol;
+      agg.push({ x: X(grp.x), y: Y(grp.y), r, n, color, locked, grp });
+    }
+    agg.sort((a, b) => b.r - a.r);
+
+    for (const p of agg) {
+      g.beginPath();
+      g.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      if (p.locked) {
+        g.fillStyle = col('--ui-surface-solid');
+        g.globalAlpha = 0.72; g.fill(); g.globalAlpha = 1;
+        g.strokeStyle = p.color; g.lineWidth = 1.2;
+        g.setLineDash([2.5, 2.5]); g.stroke(); g.setLineDash([]);
+      } else {
+        g.fillStyle = p.color; g.globalAlpha = 0.9; g.fill(); g.globalAlpha = 1;
+        g.strokeStyle = col('--ui-surface-solid'); g.lineWidth = 1.5; g.stroke();
+      }
+      if (p.n >= 3 && p.r >= 7) {
+        const hex = p.color.replace('#', '');
+        const rr = parseInt(hex.slice(0, 2), 16), gg = parseInt(hex.slice(2, 4), 16), bb = parseInt(hex.slice(4, 6), 16);
+        const lum = (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255;
+        g.fillStyle = p.locked ? col('--ui-muted') : (lum > 0.62 ? inkOnLight : col('--scatter-ink-on-dark'));
+        g.font = `700 ${Math.min(11, Math.round(p.r))}px ${col('--sans')}`;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(String(p.n), p.x, p.y + 0.5);
+      }
+    }
+
+    // 轴说明
+    g.fillStyle = col('--ui-subtle');
+    g.font = '10px ' + col('--sans');
+    g.textAlign = 'left'; g.textBaseline = 'top';
+    g.fillText('← 经验/时 →', pad.l, 4);
+    g.save();
+    g.translate(12, pad.t + ih / 2);
+    g.rotate(-Math.PI / 2);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('每点经验换多少钱', 0, 0);
+    g.restore();
+
+    cv._agg = agg;
+  }
+
+  /** 统一入口：按当前视角分发 */
   function drawScatter() {
     const cv = $('#scatter');
     if (!cv) return;
-    const list = filtered().filter(c => c.exp != null && c.profit != null);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cssW = cv.clientWidth || 1200;
-    // 宽幅画布：宽度大时高度不必等比放大；窄屏（手机）给更高的纵向空间
     const narrow = cssW < 560;
     const cssH = narrow
-      ? Math.round(Math.max(330, Math.min(380, cssW * 0.92)))
-      : Math.round(Math.max(340, Math.min(430, cssW * 0.34)));
+      ? Math.round(Math.max(300, Math.min(360, cssW * 0.86)))
+      : Math.round(Math.max(320, Math.min(420, cssW * 0.33)));
     cv.width = Math.round(cssW * dpr);
     cv.height = Math.round(cssH * dpr);
     cv.style.height = cssH + 'px';
@@ -514,16 +753,11 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, cssW, cssH);
 
-    // 右侧留 34px 给贴边气泡，顶部留 26px 给「封顶」提示，避免被裁或压住点
-    const pad = narrow
-      ? { l: 46, r: 26, t: 26, b: 34 }
-      : { l: 56, r: 34, t: 26, b: 38 };
-    const iw = cssW - pad.l - pad.r;
-    const ih = cssH - pad.t - pad.b;
     const cs = getComputedStyle(document.documentElement);
     const col = n => cs.getPropertyValue(n).trim();
 
-    if (!list.length) {
+    const empty = !DATA.filter(c => c.level != null).length;
+    if (empty) {
       g.fillStyle = col('--ui-subtle');
       g.font = '12px ' + col('--sans');
       g.textAlign = 'center';
@@ -532,195 +766,41 @@
       return;
     }
 
-    /* ---- 轴范围：按分位裁尾，避免单个离群值压扁全图 ---- */
-    const asc = (arr, p) => {
-      const s = arr.slice().sort((a, b) => a - b);
-      return s[Math.min(s.length - 1, Math.floor(s.length * p))];
-    };
-    const xs = list.map(c => c.exp);
-    const ys = list.map(c => c.profit);
-    const xMaxRaw = Math.max(...xs), yMaxRaw = Math.max(...ys);
-    const xMinRaw = Math.min(0, ...xs);
-    const yMinRaw = Math.min(...ys);
-    // 上限取分位与最大值之间的较小者；裁掉的部分贴边画，标一个「更多」提示
-    let xMax = Math.max(asc(xs, SCATTER_CLIP_P) * 1.08, 1);
-    let yMax = asc(ys.filter(v => v > 0), SCATTER_CLIP_P) * 1.10;
-    if (!Number.isFinite(yMax) || yMax <= 0) yMax = Math.max(1, yMaxRaw);
-    // 下限：负值区间按实际最小值留白，否则从 0 起
-    const yMin = yMinRaw < 0 ? yMinRaw * 1.08 : 0;
-    const clampedX = xMaxRaw > xMax;
-    const clampedY = yMaxRaw > yMax;
-
-    const X = v => pad.l + ((Math.min(v, xMax) - xMinRaw) / (xMax - xMinRaw || 1)) * iw;
-    const Y = v => pad.t + ih - ((Math.min(Math.max(v, yMin), yMax) - yMin) / (yMax - yMin || 1)) * ih;
-
-    /* ---- 网格 + 刻度（抽成函数，动画每帧都要重画，否则会叠影） ---- */
-    const paintGrid = () => {
-      g.clearRect(0, 0, cssW, cssH);
-      g.font = '10px ' + col('--sans');
-      g.strokeStyle = col('--ui-border');
-      g.lineWidth = 1;
-      for (let i = 0; i <= 4; i++) {
-        const y = pad.t + (ih / 4) * i;
-        g.beginPath(); g.moveTo(pad.l, y); g.lineTo(cssW - pad.r, y); g.stroke();
-        g.fillStyle = col('--ui-subtle');
-        g.textAlign = 'right'; g.textBaseline = 'middle';
-        g.fillText(fmtShort(yMax - ((yMax - yMin) / 4) * i), pad.l - 7, y);
-      }
-      for (let i = 0; i <= 4; i++) {
-        const x = pad.l + (iw / 4) * i;
-        g.beginPath(); g.moveTo(x, pad.t); g.lineTo(x, pad.t + ih); g.stroke();
-        g.fillStyle = col('--ui-subtle');
-        g.textAlign = 'center'; g.textBaseline = 'top';
-        g.fillText(fmtShort(xMinRaw + ((xMax - xMinRaw) / 4) * i), x, pad.t + ih + 7);
-      }
-      // 零利润基线
-      if (yMin < 0 && yMax > 0) {
-        const y0 = Y(0);
-        g.strokeStyle = col('--ui-border-strong');
-        g.setLineDash([4, 4]);
-        g.beginPath(); g.moveTo(pad.l, y0); g.lineTo(cssW - pad.r, y0); g.stroke();
-        g.setLineDash([]);
-      }
-      // 裁尾提示（画在轴外，不压数据）
-      if (clampedY || clampedX) {
-        g.font = '10px ' + col('--sans');
-        g.fillStyle = col('--ui-subtle');
-        const parts = [];
-        if (clampedY) parts.push(`纵轴封顶 ${fmtShort(yMax)}（最高 ${fmtShort(yMaxRaw)} 贴顶显示）`);
-        if (clampedX) parts.push(`横轴封顶 ${fmtShort(xMax)}（最高 ${fmtShort(xMaxRaw)} 贴右显示）`);
-        g.textAlign = 'left';
-        g.textBaseline = 'top';
-        g.fillText(parts.join('　'), pad.l, 3);
-      }
-    };
-    paintGrid();
-
-    /* ---- 聚合重叠点：同坐标合并成一个气泡 ---- */
-    const groups = new Map();
-    for (const c of list) {
-      const k = `${c.exp}|${c.profit}`;
-      if (!groups.has(k)) groups.set(k, { exp: c.exp, profit: c.profit, items: [] });
-      groups.get(k).items.push(c);
-    }
-    const upCol = col('--ui-primary');
-    const dnCol = col('--ui-danger');
-
-    const agg = [];
-    // 稀有度配色走 Token，切暗色自动跟随
-    const RARITY_COLOR = {
-      1: col('--scatter-rar-1'),
-      2: col('--scatter-rar-2'),
-      3: col('--scatter-rar-3'),
-      4: col('--scatter-rar-4'),
-    };
-    const inkOnLight = col('--scatter-ink-on-light');
-    const pageSolid = col('--ui-surface-solid');
-    for (const grp of groups.values()) {
-      const x = X(grp.exp), y = Y(grp.profit);
-      const n = grp.items.length;
-      const locked = grp.items.every(c => !unlocked(c));
-      // 半径随数量开平方：1 个点最小 4.5px，32 个点约 12px，不会盖满整图
-      const r = Math.min(14, 4 + Math.sqrt(n - 1) * 1.55);
-      // 颜色：全部未解锁 → 灰；否则取组内最高稀有度（最能代表这批的品质）
-      let color = upCol;
-      if (locked) color = col('--ui-subtle');
-      else {
-        const maxRar = Math.max(...grp.items.map(c => c.rarity ?? 1));
-        color = RARITY_COLOR[maxRar] || upCol;
-      }
-      if (!locked && grp.profit < 0) color = dnCol;
-      agg.push({ x, y, r, n, color, locked, grp });
-    }
-    // 先画大后画小：小点压在大点上才看得见
-    agg.sort((a, b) => b.r - a.r);
-
-    /** 画一批气泡；progress ∈ [0,1] 用于入场动画（半径与透明度按进度淡入） */
-    const paintBubbles = progress => {
-      for (const p of agg) {
-        // 重叠越多越晚冒出：让密集簇有种「逐渐聚拢」的感觉
-        const k = progress >= 1 ? 1 : Math.max(0, Math.min(1, (progress - p.n * 0.004) * 3));
-        if (k <= 0) continue;
-        const r = p.r * (0.55 + 0.45 * k);
-        g.beginPath();
-        g.arc(p.x, p.y, r, 0, Math.PI * 2);
-        if (p.locked) {
-          // 未解锁：淡填充 + 虚线边，不与可种点抢注意力
-          g.fillStyle = pageSolid;
-          g.globalAlpha = 0.72 * k;
-          g.fill();
-          g.globalAlpha = k;
-          g.strokeStyle = p.color;
-          g.lineWidth = 1.2;
-          g.setLineDash([2.5, 2.5]);
-          g.stroke();
-          g.setLineDash([]);
-          g.globalAlpha = 1;
-        } else {
-          g.fillStyle = p.color;
-          g.globalAlpha = 0.9 * k;
-          g.fill();
-          g.globalAlpha = 1;
-          g.strokeStyle = pageSolid;
-          g.lineWidth = 1.5;
-          g.stroke();
-          // 大叠圈（≥5）再加一圈同色描边，让它在浅色气泡链里跳出来
-          if (p.n >= 5) {
-            g.strokeStyle = p.color;
-            g.lineWidth = 2;
-            g.beginPath();
-            g.arc(p.x, p.y, r + 2.5, 0, Math.PI * 2);
-            g.globalAlpha = 0.45 * k;
-            g.stroke();
-            g.globalAlpha = 1;
-          }
-        }
-        // 重叠数 ≥3 时在点内标数字。浅色气泡上白字看不清，按底色亮度自动选深/浅字
-        if (p.n >= 3 && p.r >= 7) {
-          const hex = p.color.replace('#', '');
-          const rr = parseInt(hex.slice(0, 2), 16);
-          const gg = parseInt(hex.slice(2, 4), 16);
-          const bb = parseInt(hex.slice(4, 6), 16);
-          // 感知亮度：亮底用深字，暗底用白字
-          const lum = (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255;
-          g.fillStyle = p.locked ? col('--ui-muted') : (lum > 0.62 ? inkOnLight : col('--scatter-ink-on-dark'));
-          g.globalAlpha = k;
-          g.font = `700 ${Math.min(11, Math.round(p.r))}px ${col('--sans')}`;
-          g.textAlign = 'center';
-          g.textBaseline = 'middle';
-          g.fillText(String(p.n), p.x, p.y + 0.5);
-          g.globalAlpha = 1;
-        }
-      }
-    };
-
-    // 入场动画：每帧三件事 —— 清屏、重画网格、按进度画气泡
-    if (canAnimate() && !cv._drawn) {
-      const t0 = performance.now();
-      const tick = now => {
-        const p = Math.min(1, (now - t0) / 520);
-        paintGrid();
-        paintBubbles(1 - Math.pow(1 - p, 3));
-        if (p < 1) requestAnimationFrame(tick);
-        else cv._drawn = true;
-      };
-      requestAnimationFrame(tick);
-    } else {
-      paintBubbles(1);
-      cv._drawn = true;
-    }
-    cv._agg = agg;
-    cv._hitR = 0;
+    if (chartMode === 'step') drawStepChart(cv, g, cssW, cssH, col);
+    else drawQuadChart(cv, g, cssW, cssH, col);
   }
 
-  /** 命中测试：在聚合气泡里找最近的一个 */
+  /** 写图表下方的图例，随视角变化 */
+  function renderChartLegend() {
+    const box = $('#chart-legend');
+    if (!box) return;
+    if (chartMode === 'step') {
+      box.innerHTML = `
+        <span class="lg"><i class="dot" style="background:var(--ui-primary)"></i>每级最优作物</span>
+        <span class="sep"></span>
+        <span class="lg"><i class="dot hollow"></i>超出我的等级</span>
+        <span class="sep"></span>
+        <span>阶梯越高 = 该等级能种的最赚钱作物</span>`;
+    } else {
+      box.innerHTML = `
+        <span class="lg"><i class="dot" style="background:var(--scatter-rar-1)"></i>普通</span>
+        <span class="lg"><i class="dot" style="background:var(--scatter-rar-2)"></i>优良</span>
+        <span class="lg"><i class="dot" style="background:var(--scatter-rar-3)"></i>稀有</span>
+        <span class="lg"><i class="dot" style="background:var(--scatter-rar-4)"></i>传说</span>
+        <span class="sep"></span>
+        <span class="lg"><i class="dot hollow"></i>未解锁</span>
+        <span class="sep"></span>
+        <span>越靠右下 = 越省时间、越赚钱</span>`;
+    }
+  }
+
+  /** 命中测试 */
   function hitTest(cv, clientX, clientY) {
     const r = cv.getBoundingClientRect();
     const mx = clientX - r.left, my = clientY - r.top;
     let best = null, bestD = Infinity;
     for (const p of cv._agg || []) {
       const d = Math.hypot(p.x - mx, p.y - my);
-      // 命中容差随半径放大，小点也好点中
       if (d <= Math.max(9, p.r + 3) && d < bestD) { bestD = d; best = p; }
     }
     return best;
@@ -740,13 +820,19 @@
     cv.addEventListener('mousemove', e => {
       const hit = hitTest(cv, e.clientX, e.clientY);
       if (!hit) { hide(); return; }
-      const items = hit.grp.items;
+      const items = hit.grp ? hit.grp.items : (hit.items || [hit.c]);
       const head = items.slice(0, 4).map(c => esc(c.name)).join('、');
       const more = items.length > 4 ? ` 等 ${items.length} 种` : '';
-      const lockNote = hit.locked ? '<br><span style="color:var(--ui-danger)">当前等级未解锁</span>' : '';
-      tip.innerHTML = `<b>${head}</b>${more}${lockNote}`
-        + `<br>经验/时 ${fmtShort(hit.grp.exp)}　利润/时 <span style="color:${hit.grp.profit < 0 ? 'var(--ui-danger)' : 'var(--ui-primary)'}">${fmtShort(hit.grp.profit)}</span>`;
-      tip.style.left = Math.min(window.innerWidth - 240, e.clientX + 14) + 'px';
+      const one = items[0];
+      const locked = one && !unlocked(one);
+      const eff = one && one.exp > 0 ? one.profit / one.exp : null;
+      tip.innerHTML = `<b>${head}</b>${more}`
+        + (locked ? '<br><span style="color:var(--ui-danger)">超出我的等级</span>' : '')
+        + `<br>Lv${one?.level ?? '—'} · ${esc(one?.dur ?? '')}`
+        + `<br>利润/时 <span style="color:${one && one.profit < 0 ? 'var(--ui-danger)' : 'var(--ui-primary)'}">${fmtShort(one?.profit)}</span>`
+        + `　经验/时 ${fmtShort(one?.exp)}`
+        + (eff != null ? `<br>每点经验换 ${fmtShort(eff)} 金` : '');
+      tip.style.left = Math.min(window.innerWidth - 250, e.clientX + 14) + 'px';
       tip.style.top = (e.clientY + 16) + 'px';
       tip.classList.add('on');
     });
@@ -755,12 +841,27 @@
       const hit = hitTest(cv, e.clientX, e.clientY);
       if (!hit) return;
       hide();
-      // 重叠组里取排名最好的那个去测算
-      const best = hit.grp.items.slice().sort((a, b) => (b.profit ?? -Infinity) - (a.profit ?? -Infinity))[0];
+      const items = hit.grp ? hit.grp.items : (hit.items || [hit.c]);
+      const best = items.slice().sort((a, b) => (b.profit ?? -Infinity) - (a.profit ?? -Infinity))[0];
       $('#calc-crop').value = best.uid;
       switchTab('calc');
       calc();
     });
+  }
+
+  /** 切换图表视角 */
+  function initChartTabs() {
+    $$('.chart-tab').forEach(btn => btn.addEventListener('click', () => {
+      chartMode = btn.dataset.chart;
+      $$('.chart-tab').forEach(b => {
+        const on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      renderChartLegend();
+      drawScatter();
+    }));
+    renderChartLegend();
   }
 
   /* ================= 筛选交互 ================= */
@@ -1190,6 +1291,7 @@
     renderBench();
     renderCompare();
     bindScatterHover();
+    initChartTabs();
     initPerfWatch();
 
     const h = location.hash.slice(1);

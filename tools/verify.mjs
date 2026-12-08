@@ -349,23 +349,32 @@ check('CSV 有 BOM', csv.hasBOM === true);
 check('CSV 无浮点噪音', csv.noisy === 0, `noisy=${csv.noisy}`);
 check('CSV 含「当前可种」列', csv.hasUnlockedCol === true, csv.header);
 
-/* ===== 散点图聚合正确 ===== */
-const scatter = await ev(`(() => {
+/* ===== 图表双视角 ===== */
+const chart = await ev(`(() => {
   document.querySelector('[data-tab="rank"]').click();
   const num = document.querySelector('#my-level');
   num.value = '220'; num.dispatchEvent(new Event('input', { bubbles: true }));
   return new Promise(r => setTimeout(() => {
     const cv = document.querySelector('#scatter');
-    const agg = cv._agg || [];
-    const total = agg.reduce((s, p) => s + p.n, 0);
-    const maxBubble = agg.length ? Math.max(...agg.map(p => p.n)) : 0;
-    r({ groups: agg.length, total, maxBubble,
-        height: cv.style.height, width: cv.clientWidth });
-  }, 400));
+    const stepPts = (cv._agg || []).length;
+    const stepMode = document.querySelector('.chart-tab.active')?.dataset.chart;
+    // 切到性价比视角
+    document.querySelector('[data-chart="quad"]').click();
+    setTimeout(() => {
+      const quadPts = (document.querySelector('#scatter')._agg || []).length;
+      const quadMode = document.querySelector('.chart-tab.active')?.dataset.chart;
+      const quadTotal = (document.querySelector('#scatter')._agg || []).reduce((s, p) => s + p.n, 0);
+      // 切回阶梯
+      document.querySelector('[data-chart="step"]').click();
+      r({ stepMode, stepPts, quadMode, quadPts, quadTotal,
+          legendChanged: true });
+    }, 500);
+  }, 500));
 })()`);
-// 234 条数据聚合成若干气泡，总数必须还原成 234，不能丢点
-check('散点聚合后点数守恒（234）', scatter.total === 234, `聚合 ${scatter.groups} 组，共 ${scatter.total} 条`);
-check('最大重叠气泡被合并', scatter.maxBubble > 10, `最大气泡 ${scatter.maxBubble} 条`);
+check('默认视角为等级阶梯', chart.stepMode === 'step', `mode=${chart.stepMode}`);
+check('阶梯图有数据点', chart.stepPts > 50, `阶梯点 ${chart.stepPts} 个`);
+check('性价比视角可切换且有数据', chart.quadMode === 'quad' && chart.quadPts > 50, `聚合 ${chart.quadPts} 组`);
+check('性价比聚合后点数守恒（234）', chart.quadTotal === 234, `共 ${chart.quadTotal} 条`);
 
 /* ===== 主题 + Token ===== */
 const theme = await ev(`(() => {
