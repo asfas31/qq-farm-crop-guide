@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="QQ 农场作物收益排行与等级推荐：数据取自游戏配置，按等级推荐最优作物。">
+<meta name="theme-color" content="#438d63">
+<title>作物收益排行 · 等级推荐</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">🌱</span>
+    <div class="brand-text">
+      <h1>作物收益排行</h1>
+      <p class="meta" id="meta-line">加载中…</p>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="功能页签">
+    <button class="tab active" data-tab="rank" role="tab" id="tab-rank" aria-selected="true" aria-controls="panel-rank">排行榜</button>
+    <button class="tab" data-tab="calc" role="tab" id="tab-calc" aria-selected="false" aria-controls="panel-calc">收益测算</button>
+    <button class="tab" data-tab="compare" role="tab" id="tab-compare" aria-selected="false" aria-controls="panel-compare">对比<em id="cmp-badge" hidden>0</em></button>
+    <button class="tab" data-tab="about" role="tab" id="tab-about" aria-selected="false" aria-controls="panel-about">说明</button>
+  </nav>
+  <button class="icon-btn" id="theme-btn" title="切换主题" aria-label="切换主题">◐</button>
+</header>
+
+<main>
+
+  <!-- ============ 等级条：全局「我的等级」 ============ -->
+  <div class="levelbar">
+    <div class="lb-title"><i>Lv</i>我的等级</div>
+    <div class="level-input-wrap">
+      <input type="number" id="my-level" min="1" max="220" step="1" value="220"
+             aria-label="我的等级" inputmode="numeric">
+      <input type="range" id="level-range" min="1" max="220" step="1" value="220"
+             aria-label="拖动调整等级">
+    </div>
+    <div class="level-out">
+      当前可种 <b id="pool-count">—</b> 种 · 未解锁 <b id="locked-count">—</b> 种
+    </div>
+    <div class="level-actions">
+      <button class="chip ghost" id="level-max" title="跳到最高等级">满级</button>
+      <button class="chip ghost" id="only-unlocked" aria-pressed="false" title="只显示当前等级能种的作物">只看可种</button>
+    </div>
+  </div>
+
+  <!-- ============ 推荐区：按等级给出最优解 ============ -->
+  <div class="reco" id="reco"></div>
+
+  <!-- ============ 排行榜 ============ -->
+  <section class="panel active" id="panel-rank" role="tabpanel" aria-labelledby="tab-rank">
+    <div class="stats" id="stat-cards"></div>
+
+    <!-- 散点图：整行宽幅，避免挤在侧栏里看不清重叠 -->
+    <div class="card scatter-card">
+      <div class="card-head">
+        <h2>经验 × 利润分布</h2>
+        <span class="hint" style="margin:0">气泡越大 = 同坐标重叠的作物越多</span>
+      </div>
+      <div class="scatter-wrap">
+        <canvas id="scatter" width="1200" height="420"></canvas>
+      </div>
+      <div class="scatter-legend">
+        <span class="lg"><i class="dot" style="background:#c9b896"></i>普通</span>
+        <span class="lg"><i class="dot" style="background:#7fa6e8"></i>优良</span>
+        <span class="lg"><i class="dot" style="background:#9b7fe0"></i>稀有</span>
+        <span class="lg"><i class="dot" style="background:#d1a21e"></i>传说</span>
+        <span class="sep"></span>
+        <span class="lg"><i class="dot hollow"></i>未解锁</span>
+        <span class="sep"></span>
+        <span class="tip-text">悬停看详情，点击跳到测算</span>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="搜索作物名…" autocomplete="off" aria-label="搜索作物">
+      <select id="sort-key" title="排序字段" aria-label="排序字段">
+        <option value="rank">按官方排名</option>
+        <option value="profit" selected>按每时利润</option>
+        <option value="fprofit">按普肥每时利润</option>
+        <option value="exp">按每时经验</option>
+        <option value="fexp">按普肥每时经验</option>
+        <option value="cycleProfit">按单次利润</option>
+        <option value="level">按等级</option>
+        <option value="minutes">按时长</option>
+        <option value="eff">按利润/经验比</option>
+      </select>
+      <button class="chip" id="sort-dir" data-dir="desc" title="降序/升序">降序 ↓</button>
+      <select id="filter-level" title="等级筛选" aria-label="等级筛选">
+        <option value="all">全部等级</option>
+        <option value="1-10">1–10 级</option>
+        <option value="11-30">11–30 级</option>
+        <option value="31-60">31–60 级</option>
+        <option value="61-100">61–100 级</option>
+        <option value="101-150">101–150 级</option>
+        <option value="151-220">151–220 级</option>
+      </select>
+      <select id="filter-dur" title="成熟时长筛选" aria-label="时长筛选">
+        <option value="all">全部时长</option>
+      </select>
+      <label class="chip toggle"><input type="checkbox" id="only-profit"> 只显示正利润</label>
+      <label class="chip toggle"><input type="checkbox" id="only-event"> 只看森野/活动</label>
+      <button class="chip ghost" id="export-btn">导出 CSV</button>
+      <button class="chip ghost" id="reset-btn">重置</button>
+    </div>
+
+    <div class="split split-single">
+      <div class="table-wrap">
+        <table class="grid" id="tbl">
+          <thead>
+            <tr>
+              <th class="c-rank" data-k="rank">#</th>
+              <th class="c-name" data-k="name">作物</th>
+              <th class="c-dur" data-k="minutes">时长</th>
+              <th class="num" data-k="exp">经验/时</th>
+              <th class="num" data-k="profit">利润/时</th>
+              <th class="num" data-k="cycleProfit">单次利润</th>
+              <th class="num hide-sm" data-k="eff">利润/经验</th>
+              <th class="num hide-sm" data-k="fexp">普肥经验/时</th>
+              <th class="num" data-k="fprofit">普肥利润/时</th>
+              <th class="num" data-k="level">等级</th>
+              <th class="c-act"></th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+        <div class="pager">
+          <button class="chip ghost" id="prev-page">上一页</button>
+          <span id="page-info">1 / 1</span>
+          <button class="chip ghost" id="next-page">下一页</button>
+          <span class="pager-count" id="result-count"></span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============ 测算 ============ -->
+  <section class="panel" id="panel-calc" role="tabpanel" aria-labelledby="tab-calc">
+    <div class="calc-grid">
+      <div class="card calc-form">
+        <h2>收益测算</h2>
+        <label class="field">
+          <span>作物</span>
+          <select id="calc-crop"></select>
+        </label>
+        <label class="field">
+          <span>地块数</span>
+          <input type="number" id="calc-plots" value="1" min="1" max="500" step="1">
+        </label>
+        <label class="field">
+          <span>肥料模式</span>
+          <select id="calc-fertilizer">
+            <option value="none">不使用（普通）</option>
+            <option value="normal">使用普肥</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>轮数</span>
+          <input type="number" id="calc-rounds" value="1" min="1" max="999" step="1">
+        </label>
+        <div class="hint-line" id="calc-hint">—</div>
+        <div class="result-grid" id="calc-result"></div>
+      </div>
+
+      <div class="card">
+        <h2>全库基准（24 小时满种）</h2>
+        <div class="bench-list" id="bench-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 对比 ============ -->
+  <section class="panel" id="panel-compare" role="tabpanel" aria-labelledby="tab-compare">
+    <div class="card">
+      <div class="card-head">
+        <h2>已选作物对比</h2>
+        <button class="chip ghost" id="clear-cmp">清空</button>
+      </div>
+      <div id="cmp-empty" class="empty">在排行榜行尾点击「＋」加入对比（最多 8 个）</div>
+      <canvas id="cmp-chart" width="900" height="360" hidden></canvas>
+      <div class="table-wrap">
+        <table class="grid cmp-table" id="cmp-table" hidden>
+          <thead>
+            <tr>
+              <th>作物</th><th class="num">时长</th><th class="num">经验/时</th>
+              <th class="num">利润/时</th><th class="num">单次利润</th>
+              <th class="num">普肥利润/时</th><th class="num">等级</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="cmp-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 说明 ============ -->
+  <section class="panel" id="panel-about" role="tabpanel" aria-labelledby="tab-about">
+    <div class="card prose">
+      <h2>等级推荐怎么算</h2>
+      <ul>
+        <li><b>可种判定</b>：作物要求的种子等级 ≤ 你输入的等级即可种植，与官方 <code>planting.ts</code> 的 <code>requiredLevel &lt;= stateLevel</code> 一致。</li>
+        <li><b>四种策略</b>对齐官方策略枚举：<code>max_exp</code> 最大经验/时（官方默认）、<code>max_fert_exp</code> 最大普肥经验/时、<code>max_profit</code> 最大净利润/时、<code>max_fert_profit</code> 最大普肥净利润/时。</li>
+        <li><b>推荐只看当前等级能种的</b>，所以等级越高，推荐会越强。拖动等级条可以看「升级后能换什么」。</li>
+        <li><b>未解锁的作物</b>在排行榜里变灰并标「未解锁」，勾选「只看可种」会把它们滤掉。</li>
+      </ul>
+
+      <h2>数据来源</h2>
+      <ul>
+        <li><b>数据源</b>：<a href="https://github.com/asfas31/qq-farm-bot">asfas31/qq-farm-bot</a> 的 <code>core/src/gameConfig/Plant.json</code> 与 <code>ItemInfo.json</code>（325 条作物配置）。</li>
+        <li><b>作物图标</b>：同仓库 <code>seed_images_named/seed_images/</code>，按 <code>plant.id</code> 取图，共 234 张。</li>
+        <li><b>稀有度配色</b>：取自游戏 <code>ItemInfo.rarity_color</code> — 1 普通 <code>#D2C5AC</code> / 2 优良 <code>#A8C1F4</code> / 3 稀有 <code>#B09DED</code> / 4 传说 <code>#D1A21E</code>。</li>
+        <li><b>公式</b>：逐行复刻官方 <code>core/src/services/analytics.ts:getPlantRankings</code>。</li>
+        <li><b>对账</b>：推导结果与人工基准表按「名称+等级」逐条比对，经验/时、利润/时、普肥利润/时、时长 <b>234/234 全部一致，零误差</b>。</li>
+        <li><b>为什么是 234 条</b>：配置共 325 条，其中 82 条 <code>黄金·XXX</code> 与 8 条活动作物的 <code>seed_id</code> 为 null，不能自己种（只能由变异产出），官方实现同样排除。</li>
+        <li><b>同名作物</b>：「哈哈南瓜」对应两个不同种子（Lv200 / Lv31），是游戏真实设计；本工具用 <code>uid</code> 区分，不会串数据。</li>
+      </ul>
+
+      <h2>数据与算法</h2>
+      <ul>
+        <li><b>当前载入</b>：<code id="about-src">—</code>，共 <b id="about-count">—</b> 条。</li>
+        <li><b>单次利润</b> = 果实产量 × 果实单价 − 种子价，也就是一茬成熟的实际净收益。</li>
+        <li><b>普肥列</b>：普肥把第一阶段生长时间等额扣除（两季作物扣两次），按扣减后的时长重算每小时产出。</li>
+        <li><b>两季作物</b>：<code>seasons=2</code> 时实际时长 = 基础时长 × 1.5，单次经验与产量 × 2。</li>
+        <li><b>利润/经验比</b> = 利润/时 ÷ 经验/时，越高越偏向纯刷钱。</li>
+        <li><b>负利润</b>：确有作物成本倒挂（「哈哈南瓜」Lv200 为 −495.83），原样保留不做修正。</li>
+      </ul>
+
+      <h2>构建</h2>
+      <pre><code>node tools/fetch-gamedata.mjs        # 拉游戏配置
+node tools/build-data-official.mjs   # 推导 + 对账 + 生成 data.js
+node tools/extract-icons.mjs         # 提取作物图标与稀有度
+node tools/build-levels.mjs          # 生成等级推荐索引
+node tools/serve.mjs 8080            # 或直接双击 index.html</code></pre>
+
+      <h2>目录</h2>
+      <pre><code>crop-leaderboard/
+├─ index.html
+├─ assets/style.css
+├─ assets/app.js
+├─ assets/data.js          ← 生成物（作物数据）
+├─ assets/levels.js        ← 生成物（等级推荐）
+├─ assets/crops/           ← 生成物（234 张图标 + rarity.js）
+├─ tools/fetch-gamedata.mjs
+├─ tools/build-data-official.mjs
+├─ tools/extract-icons.mjs
+├─ tools/build-levels.mjs
+├─ tools/serve.mjs
+├─ tools/verify.mjs
+├─ tools/audit.mjs
+└─ README.md</code></pre>
+    </div>
+  </section>
+
+</main>
+
+<script src="assets/data.js"></script>
+<script src="assets/levels.js"></script>
+<script src="assets/crops/rarity.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

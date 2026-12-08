@@ -1,0 +1,34 @@
+qq-farm-crop-guide
+Copyright 2026 asfas31
+
+This product includes data derived from third-party sources, as noted below.
+
+--------------------------------------------------------------------------------
+游戏配置数据（core/src/gameConfig/）
+--------------------------------------------------------------------------------
+
+来源: https://github.com/asfas31/qq-farm-bot
+用途: 作物基础数据（Plant.json、ItemInfo.json）
+
+本仓库 assets/data.js、assets/levels.js、assets/crops/ 下的作物数值、等级索引与
+作物图标，均由上述仓库的游戏配置文件推导/提取而来。原始配置的著作权归其各自
+权利人所有；本项目按原样引用，不做商业分发。
+
+收益计算公式（单次利润、经验/时、普肥修正、两季作物时长与产量翻倍）复刻自
+上述仓库的 core/src/services/analytics.ts:getPlantRankings，
+等级推荐策略复刻自 core/src/services/farm/planting.ts。
+
+--------------------------------------------------------------------------------
+视觉设计来源
+--------------------------------------------------------------------------------
+
+主题 Token（底色、主色、玻璃层次、暗色模式变量）取自上述仓库的
+web/src/style.css 中的 :root 与 .dark 变量定义。
+稀有度配色取自游戏 ItemInfo.json 的 rarity_color 字段。
+
+--------------------------------------------------------------------------------
+本项目自身部分
+--------------------------------------------------------------------------------
+
+除上述来源外，index.html、assets/app.js、assets/style.css、tools/ 下全部脚本
+均为本项目原创，按 Apache License 2.0 授权。
