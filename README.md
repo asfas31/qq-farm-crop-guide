@@ -2,6 +2,29 @@
 
 作物收益排行 + **按等级推荐**的纯前端单页工具，零运行时依赖。数据与视觉都取自游戏本身。
 
+![排行榜与经验利润分布](docs/images/screenshot-rank.jpg)
+
+<details>
+<summary>更多截图（收益测算 / 作物对比 / 暗色主题 / 移动端）</summary>
+
+**收益测算 + 全库基准**
+
+![收益测算](docs/images/screenshot-calc.jpg)
+
+**多作物对比**
+
+![作物对比](docs/images/screenshot-compare.jpg)
+
+**暗色主题**
+
+![暗色主题](docs/images/screenshot-dark.jpg)
+
+**移动端**
+
+<img src="docs/images/screenshot-mobile.jpg" width="360" alt="移动端">
+
+</details>
+
 ## 数据来源与可信度
 
 数据源：[asfas31/qq-farm-bot](https://github.com/asfas31/qq-farm-bot) 的 `core/src/gameConfig/{Plant,ItemInfo}.json`（325 条作物配置）。
@@ -70,7 +93,7 @@
 ## 目录
 
 ```
-qq-farm-crop-guide/
+crop-leaderboard/
 ├─ index.html                      4 个页签 + 等级条 + 推荐区 + 散点图
 ├─ assets/
 │  ├─ style.css                    Token 层（官方双主题）+ 组件
@@ -87,7 +110,9 @@ qq-farm-crop-guide/
 │  ├─ measure.mjs                  CDP 量布局查溢出 + 截图
 │  ├─ verify.mjs                   CDP 端到端 38 项断言
 │  ├─ verify-levels.mjs            1~220 等级全覆盖验证
+│  ├─ shot-docs.mjs                生成 README 用的截图
 │  └─ audit.mjs                    静态缺陷扫描
+├─ docs/images/                    项目截图
 ├─ LICENSE                         Apache-2.0
 ├─ NOTICE                          第三方数据来源声明
 └─ README.md
@@ -169,10 +194,3 @@ node tools/measure.mjs http://127.0.0.1:8080/ 430 932   # 移动端溢出检查
 - 等级是手动输入，不读取真实账号等级（无账号体系）。
 - 数据为静态快照，游戏热更后需重跑前四步。
 - 图标共 3.56 MB，全部本地文件，无外链。
-
-## 许可
-
-[Apache-2.0](LICENSE)。
-
-游戏配置数据、作物图标与视觉 Token 的原始著作权归各自权利人，来源见 [NOTICE](NOTICE)。
-
