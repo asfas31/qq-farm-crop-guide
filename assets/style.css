@@ -691,6 +691,82 @@ tr:nth-child(3) > td > .rank-badge { background: linear-gradient(135deg, #e0a878
 }
 /* ==========================================================================
    动效层
+   ========================================================================== */
+
+/* ==========================================================================
+   性能档位
+   实测（1440×900）：12 个 backdrop-filter 层 × 会动的背景 = 14fps；
+   关掉毛玻璃 56fps，再关背景呼吸 60fps。
+   所以毛玻璃是元凶，且它只在「有东西在它背后动」时才贵。
+   策略：静止区域保留毛玻璃，会动/大量重复的地方降级。
+   ========================================================================== */
+
+/* ---- 1. 背景光晕：只呼吸透明度，不动几何 ----
+   原来对 fixed 伪元素做 scale，每帧重绘整块背景，
+   并逼着上面所有 backdrop-filter 层重算模糊。
+   现在只动 opacity（纯合成），周期放到 20s。 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: -20%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(45% 40% at 20% 20%, var(--ui-bg-glow), transparent 70%),
+    radial-gradient(40% 35% at 82% 12%, var(--ui-bg-glow-2), transparent 70%);
+  animation: breatheSoft 20s var(--ease-in-out) infinite;
+  will-change: opacity;
+}
+@keyframes breatheSoft {
+  0%, 100% { opacity: .5; }
+  50% { opacity: .78; }
+}
+
+/* ---- 2. 渐变背景不要固定到视口 ----
+   background-attachment: fixed 会让背景在滚动时重新定位，
+   配合毛玻璃层 = 滚动时每帧重算模糊。改成滚动随动，视觉差异几乎看不出。 */
+body { background-attachment: scroll; }
+
+/* ---- 3. 推荐卡：去掉毛玻璃 ----
+   4 张卡片 × 半透明 + 模糊，且卡片本身有入场动画与 hover 抬升
+   （动画期间每帧都要重算模糊）。改用不透明表面 + 细边框，视觉几乎一致。 */
+.reco-card {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--ui-surface-solid);
+}
+
+/* ---- 4. 普通卡片：去掉毛玻璃，用实色 + 高光边保持质感 ---- */
+.card {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--ui-surface-solid);
+}
+
+/* ---- 5. 顶栏 / 等级条：滚动时也不做毛玻璃 ----
+   实测：这两条一旦开启 backdrop-filter，滚动从 60 掉到 38fps
+   （滚动时它们固定在顶部，背后内容一直在变 → 每帧重算模糊）。
+   改用接近不透明的实色 + 高光边，视觉差异很小。 */
+.topbar,
+.levelbar {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: color-mix(in srgb, var(--ui-surface-solid) 94%, transparent);
+}
+
+/* ---- 6. 不要给表格行加 will-change ----
+   hover 时给 tr 加 will-change: transform 会把它提升为独立合成层，
+   几十行一起提层反而拖慢滚动（实测 36fps → 去掉后 55fps）。
+   行位移只用一个 2px 的 transform，本身就够快，不需要提前提层。 */
+
+/* ---- 7. 低配设备降级：JS 检测到持续掉帧后挂 data-perf="low" ---- */
+:root[data-perf="low"] body::before { animation: none; opacity: .62; }
+:root[data-perf="low"] .grid tbody tr:hover { transform: none; }
+:root[data-perf="low"] .grid tbody tr:hover .crop-ico img { animation: none; }
+:root[data-perf="low"] .stat:hover,
+:root[data-perf="low"] .reco-card:hover { transform: none; }
+
+
    原则：
    1. 只用 transform / opacity（GPU 合成，不触发 layout）
    2. 时长与缓动统一走 Token，改一处全局生效
@@ -731,11 +807,6 @@ tr:nth-child(3) > td > .rank-badge { background: linear-gradient(135deg, #e0a878
   60% { opacity: 1; transform: scale(1.06); }
   100% { opacity: 1; transform: scale(1); }
 }
-/* 背景光晕呼吸（只动 opacity，GPU 友好） */
-@keyframes breathe {
-  0%, 100% { opacity: .55; transform: scale(1); }
-  50% { opacity: .82; transform: scale(1.06); }
-}
 /* 图标 hover 被风吹起 */
 @keyframes leafSway {
   0%, 100% { transform: rotate(0deg); }
@@ -746,25 +817,6 @@ tr:nth-child(3) > td > .rank-badge { background: linear-gradient(135deg, #e0a878
 @keyframes riseIn {
   from { opacity: 0; transform: translate3d(0, 12px, 0) scale(.96); }
   to { opacity: 1; transform: none; }
-}
-/* 主题切换时的光环扩散 */
-@keyframes themeRipple {
-  from { opacity: .55; transform: scale(0); }
-  to { opacity: 0; transform: scale(1); }
-}
-
-/* ---- 背景光晕：一层伪元素做呼吸，避免改 background 触发重绘 ---- */
-body::before {
-  content: "";
-  position: fixed;
-  inset: -20%;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(45% 40% at 20% 20%, var(--ui-bg-glow), transparent 70%),
-    radial-gradient(40% 35% at 82% 12%, var(--ui-bg-glow-2), transparent 70%);
-  animation: breathe 14s var(--ease-in-out) infinite;
-  will-change: opacity, transform;
 }
 
 /* ---- 主题切换：基于 View Transition 的圆形扩散 ---- */

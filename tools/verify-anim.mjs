@@ -117,7 +117,57 @@ const { data } = await send('Page.captureScreenshot', { format: 'png' });
 writeFileSync(`${OUT}/anim-light.png`, Buffer.from(data, 'base64'));
 console.log('\n截图: shots/anim-light.png');
 
-const ok = !anims.noanim && anims.seenCount > 0 && vt.after !== vt.before && tween.finalText === '234';
-console.log(ok ? '\n✅ 动效正常：CSS 动画在跑、主题扩散生效、数字补间收尾正确' : '\n⚠️ 有项未达预期');
+/* ===== 帧率回归 =====
+ * 曾经的问题：12 个 backdrop-filter 层 + 会动的背景 → 全场景 11~16fps。
+ * 这里守住三条底线，避免优化被后续改动悄悄吃掉。
+ */
+console.log('\n══════ 帧率回归 ══════');
+const bf = await ev(`(() => {
+  const all = [...document.querySelectorAll('*')];
+  return all.filter(el => {
+    const v = getComputedStyle(el).backdropFilter;
+    return v && v !== 'none';
+  }).length;
+})()`);
+const fpsOf = async (label, action, ms = 1500) => {
+  await ev(`(() => { window.__pf = []; let l = performance.now(); window.__pon = true;
+    const t = n => { if (!window.__pon) return; window.__pf.push(n - l); l = n; requestAnimationFrame(t); };
+    requestAnimationFrame(t); })()`);
+  if (action) await ev(action);
+  await sleep(ms);
+  const r = await ev(`(() => { window.__pon = false;
+    const f = (window.__pf||[]).slice(2).sort((a,b)=>a-b);
+    if (!f.length) return { fps: 0 };
+    const avg = f.reduce((s,v)=>s+v,0)/f.length;
+    return { fps: Math.round(1000/avg), p95: Math.round(f[Math.floor(f.length*.95)]) }; })()`);
+  console.log(`  ${label.padEnd(10)} fps=${String(r.fps).padStart(3)}  p95=${r.p95}ms`);
+  return r;
+};
+const pIdle = await fpsOf('静置');
+const pScroll = await fpsOf('滚动', `(async () => { const t0 = performance.now();
+  const s = () => { if (performance.now() - t0 > 1400) return;
+    window.scrollBy(0, 26); if (window.scrollY > 700) window.scrollTo(0, 0);
+    requestAnimationFrame(s); }; s(); })()`, 1700);
+
+// 无 GPU 的无头环境也能到 55fps 才算合格
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+};
+check('实际毛玻璃层 ≤ 2 个', bf <= 2, `实际 ${bf} 个`);
+check('静置 ≥ 55fps', pIdle.fps >= 55, `${pIdle.fps}fps / p95 ${pIdle.p95}ms`);
+check('滚动 ≥ 55fps', pScroll.fps >= 55, `${pScroll.fps}fps / p95 ${pScroll.p95}ms`);
+
+const animOk = !anims.noanim && anims.seenCount > 0 && vt.after !== vt.before && tween.finalText === '234';
+const fpsOk = results.every(r => r.ok);
+const ok = animOk && fpsOk;
+
+console.log('');
+if (animOk) console.log('✅ 动效正常：CSS 动画在跑、主题切换生效、数字补间收尾正确');
+else console.log('⚠️ 动效有项未达预期');
+if (!fpsOk) console.log('⚠️ 帧率未达标：' + results.filter(r => !r.ok).map(r => r.name).join(' | '));
+else console.log('✅ 帧率达标');
+
 ws.close(); child.kill();
 process.exit(ok ? 0 : 1);

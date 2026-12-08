@@ -149,6 +149,36 @@
   }
 
 
+  /* ---------- 运行时帧率自适应 ----------
+   * 首屏稳定后采样 120 帧，若持续 <45fps 或 5% 的帧 >50ms，
+   * 就给 <html> 挂 data-perf="low"，CSS 会关掉背景呼吸、hover 位移、
+   * 图标摆动等装饰性动效，保住流畅度。
+   * 只测一次，不做持续监听（避免自己变成性能负担）。
+   */
+  function initPerfWatch() {
+    if (!canAnimate()) return;
+    const frames = [];
+    let last = performance.now();
+    let raf = 0;
+    let stopped = false;
+    const sample = now => {
+      if (stopped) return;
+      frames.push(now - last);
+      last = now;
+      if (frames.length < 120) { raf = requestAnimationFrame(sample); return; }
+      const f = frames.slice(20).sort((a, b) => a - b);   // 丢掉启动抖动
+      const avg = f.reduce((s, v) => s + v, 0) / f.length;
+      const fps = 1000 / avg;
+      const p95 = f[Math.floor(f.length * 0.95)];
+      if (fps < 45 || p95 > 50) document.documentElement.dataset.perf = 'low';
+    };
+    raf = requestAnimationFrame(sample);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { stopped = true; if (raf) cancelAnimationFrame(raf); }
+    }, { once: true });
+  }
+
+
   function toast(msg) {
     let el = $('.toast');
     if (!el) {
@@ -1092,10 +1122,13 @@
     document.documentElement.dataset.theme = saved || sys;
 
     /**
-     * 主题切换：用 View Transition 从点击处做圆形扩散（Chrome/Edge 支持），
-     * 不支持时退化为整体淡入。两种情况下都保证切换后重绘画布。
+     * 主题切换
+     * 圆形扩散（View Transition）视觉效果最好，但实测它要把整个视口
+     * 做两次快照 + clip-path 合成，1440×900 下只有 36fps。
+     * 因此改为：优先用轻量的整体淡入（60fps），
+     * 仅当页面元素少 / 视口小（手机）时才用全屏扩散。
      */
-    const applyTheme = (cur, evt) => {
+    const applyTheme = cur => {
       document.documentElement.dataset.theme = cur;
       store.set('crop-theme', cur);                   // 安全写入
       drawScatter();
@@ -1106,27 +1139,31 @@
       const cur = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      // 不支持 / 关闭动效 / 减少动效 → 直接切
-      if (!canAnimate() || reduce || typeof document.startViewTransition !== 'function') {
-        if (canAnimate() && !reduce) {
-          // 退化方案：整体淡入淡出
-          document.documentElement.classList.add('theme-fading');
-          setTimeout(() => document.documentElement.classList.remove('theme-fading'), 460);
-          applyTheme(cur, e);
-        } else {
-          applyTheme(cur, e);
-        }
+      // 直接切换：关动效 / 系统要求减少动效
+      if (!canAnimate() || reduce) { applyTheme(cur); return; }
+
+      // 大面积视口用淡入（View Transition 在这种尺寸下会明显掉帧）
+      const viewportArea = window.innerWidth * window.innerHeight;
+      const heavyViewport = viewportArea > 700 * 900;      // 约 63 万像素以上
+      const canVT = typeof document.startViewTransition === 'function';
+
+      if (!canVT || heavyViewport) {
+        // 轻量方案：给根元素挂过渡类，靠 CSS transition 做 240ms 交叉淡入
+        const root = document.documentElement;
+        root.classList.add('theme-fading');
+        applyTheme(cur);
+        setTimeout(() => root.classList.remove('theme-fading'), 300);
         return;
       }
 
-      // 圆形扩散：以点击点为圆心，半径取到最远角
+      // 小视口（手机）：从点击处圆形扩散
       const x = e.clientX, y = e.clientY;
       const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-      const vt = document.startViewTransition(() => applyTheme(cur, e));
+      const vt = document.startViewTransition(() => applyTheme(cur));
       vt.ready.then(() => {
         document.documentElement.animate(
           { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
-          { duration: 480, easing: 'cubic-bezier(.16,1,.3,1)', pseudoElement: '::view-transition-new(root)' },
+          { duration: 380, easing: 'cubic-bezier(.16,1,.3,1)', pseudoElement: '::view-transition-new(root)' },
         );
       }).catch(() => { /* 动画失败不影响已完成的主题切换 */ });
     });
@@ -1153,6 +1190,7 @@
     renderBench();
     renderCompare();
     bindScatterHover();
+    initPerfWatch();
 
     const h = location.hash.slice(1);
     if (['calc', 'compare', 'about'].includes(h)) switchTab(h, true);
