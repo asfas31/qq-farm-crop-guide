@@ -6,6 +6,8 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const URL_ = process.argv[2] || 'http://127.0.0.1:8123/';
+// 测试一律关掉动效（?noanim=1），否则断言会读到动画中间值（数字补间、错峰入场等）
+const TEST_URL = URL_.includes('?') ? URL_ + '&noanim=1' : URL_ + '?noanim=1';
 const PORT = 9351;
 const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
@@ -61,10 +63,10 @@ await send('Page.addScriptToEvaluateOnNewDocument', {
 });
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
 // 等级会持久化到 localStorage，先清掉，保证每次从满级开始，测试可重复
-await send('Page.navigate', { url: URL_ });
+await send('Page.navigate', { url: TEST_URL });
 await sleep(600);
 await ev(`try { localStorage.removeItem('crop-level'); localStorage.removeItem('crop-theme'); } catch {}`);
-await send('Page.navigate', { url: URL_ });
+await send('Page.navigate', { url: TEST_URL });
 await sleep(2600);
 
 const results = [];
@@ -387,7 +389,7 @@ check('运行期无未捕获异常', errs.length === 0, JSON.stringify(errs).sli
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } });`,
 });
-await send('Page.navigate', { url: URL_ + '?nostorage=2' });
+await send('Page.navigate', { url: TEST_URL + '&nostorage=2' });
 await sleep(2400);
 const noStore = await ev(`({
   statCards: document.querySelector('#stat-cards')?.children.length || 0,
@@ -401,7 +403,7 @@ check('localStorage 不可用时页面仍完整渲染',
   JSON.stringify(noStore));
 
 /* ===== 图标资源全量可达 ===== */
-await send('Page.navigate', { url: URL_ });
+await send('Page.navigate', { url: TEST_URL });
 await sleep(2200);
 const allIcons = await ev(`(async () => {
   const ids = window.CROPS.map(c => c.plantId).filter(Boolean);

@@ -98,7 +98,57 @@
   /** 该作物在当前等级下是否可种 */
   const unlocked = c => c.level == null || c.level <= state.myLevel;
 
-  /* ---------- 轻量 toast（替代 alert，不阻塞主线程） ---------- */
+  /* ---------- 动效开关 ----------
+   * 优先级：URL ?noanim=1 > localStorage > 系统 prefers-reduced-motion
+   * 自动化测试走 ?noanim=1，避免断言读到动画中间值
+   */
+  const ANIM_OFF = (() => {
+    try {
+      const q = new URLSearchParams(location.search);
+      if (q.has('noanim')) return q.get('noanim') !== '0';
+    } catch { /* location.search 不可用时忽略 */ }
+    if (store.get('crop-noanim') === '1') return true;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  })();
+  if (ANIM_OFF) document.documentElement.dataset.noanim = '';
+  const canAnimate = () => !document.documentElement.hasAttribute('data-noanim');
+
+  /* 数字滚动：从旧值补间到新值，仅用于统计卡等少量元素 */
+  const tweens = new WeakMap();
+  function animateNumber(el, to, format) {
+    if (el == null) return;
+    const raw = String(to);
+    // 非纯数字（含「万」「/」「—」等）直接写入，不做补间
+    if (!/^-?\d+(\.\d+)?$/.test(raw) || !canAnimate()) {
+      el.textContent = to;
+      return;
+    }
+    const target = Number(raw);
+    const from = Number(el.dataset.numVal ?? target);
+    el.dataset.numVal = String(target);
+    if (from === target) { el.textContent = format(target); return; }
+
+    cancelAnimationFrame(tweens.get(el));
+    const dur = 620;
+    const t0 = performance.now();
+    const step = now => {
+      const p = Math.min(1, (now - t0) / dur);
+      // easeOutCubic
+      const e = 1 - Math.pow(1 - p, 3);
+      el.textContent = format(from + (target - from) * e);
+      if (p < 1) tweens.set(el, requestAnimationFrame(step));
+    };
+    tweens.set(el, requestAnimationFrame(step));
+  }
+
+  /** 给元素挂错峰延迟变量，配合 CSS 的 --i */
+  function stagger(nodes, step = 55, cap = 12) {
+    nodes.forEach((n, i) => {
+      if (i < cap) n.style.setProperty('--i', String(i));
+    });
+  }
+
+
   function toast(msg) {
     let el = $('.toast');
     if (!el) {
@@ -175,8 +225,17 @@
   function renderLevelMeta() {
     const total = DATA.length;
     const pool = DATA.filter(unlocked).length;
-    $('#pool-count').textContent = pool;
+    const poolEl = $('#pool-count');
+    const prev = poolEl.textContent;
+    poolEl.textContent = pool;
     $('#locked-count').textContent = total - pool;
+    // 可种数量变化时闪一下，给「升级了，能种更多」这个动作一点反馈
+    if (prev !== String(pool) && canAnimate()) {
+      const b = poolEl;
+      b.classList.remove('flash');
+      void b.offsetWidth;          // 强制回流，让动画能重播
+      b.classList.add('flash');
+    }
   }
 
   /* 四种推荐策略，对齐官方 planting.ts 的枚举值 */
@@ -246,6 +305,8 @@
     }).filter(Boolean);
 
     box.innerHTML = cards.join('');
+    // 推荐卡错峰浮入（CSS 用 --i 控制延迟）
+    stagger($$('#reco .reco-card'), 70);
     // 点推荐卡 → 跳到测算页并选中该作物
     $$('#reco [data-reco]').forEach(card => {
       const open = () => {
@@ -314,14 +375,24 @@
       : '当前范围内没有负利润作物';
 
     $('#stat-cards').innerHTML = `
-      <div class="stat"><div class="k">当前结果</div><div class="v">${list.length}</div><div class="s">共 ${DATA.length} 条作物</div></div>
+      <div class="stat"><div class="k">当前结果</div><div class="v" data-tween="${list.length}">${list.length}</div><div class="s">共 ${DATA.length} 条作物</div></div>
       <div class="stat good"><div class="k">可种 / 未解锁</div><div class="v">${pool} / ${list.length - pool}</div><div class="s">按 Lv${state.myLevel}</div></div>
       <div class="stat gold"><div class="k">最高 利润/时</div><div class="v">${best ? fmtShort(best.profit) : '—'}</div><div class="s">${best ? esc(best.name) : '—'}</div></div>
       <div class="stat"><div class="k">最高 单次利润</div><div class="v">${bestCycle ? fmtShort(round2(bestCycle.cycleProfit)) : '—'}</div><div class="s">${bestCycle ? esc(bestCycle.name) + ' · ' + esc(bestCycle.dur) : '—'}</div></div>
       <div class="stat"><div class="k">最快成熟</div><div class="v">${fast ? esc(fast.dur) : '—'}</div><div class="s">${fast ? esc(fast.name) : '—'}</div></div>
       <div class="stat"><div class="k">平均 利润/时</div><div class="v">${fmtShort(avgProfit)}</div><div class="s">样本 ${withProfit.length} 条</div></div>
-      <div class="stat bad"><div class="k">负利润作物</div><div class="v">${neg.length}</div><div class="s">${negSub}</div></div>
+      <div class="stat bad"><div class="k">负利润作物</div><div class="v" data-tween="${neg.length}">${neg.length}</div><div class="s">${negSub}</div></div>
     `;
+
+    // 统计卡错峰入场 + 纯数字项滚动补间
+    const cards = $$('#stat-cards .stat');
+    stagger(cards, 55);
+    if (canAnimate()) {
+      const cur = cards[0]?.querySelector('.v');
+      if (cur) animateNumber(cur, Number(cur.dataset.tween), v => String(Math.round(v)));
+      const negEl = $('#stat-cards .stat.bad .v');
+      if (negEl) animateNumber(negEl, Number(negEl.dataset.tween), v => String(Math.round(v)));
+    }
   }
 
   function cellProfit(v) {
@@ -356,7 +427,7 @@
       const lockTag = open ? '' : '<span class="tag lock">未解锁</span>';
       const twoSeason = c.seasons === 2 ? '<span class="tag">两季</span>' : '';
       const top1 = start + i === 0 && state.sortKey === 'profit' && state.sortDir === 'desc' ? 'top1' : '';
-      return `<tr class="${top1}${open ? '' : ' locked'}" data-uid="${esc(c.uid)}">
+      return `<tr class="row-in ${top1}${open ? '' : ' locked'}" data-uid="${esc(c.uid)}">
         <td class="c-rank"><span class="rank-badge">${c.rank}</span></td>
         <td><span class="crop-name">${iconHtml(c)}<span>${esc(c.name)} ${special}${twoSeason}${durTag}${lockTag}</span></span></td>
         <td class="c-dur mute">${esc(c.dur)}</td>
@@ -370,6 +441,9 @@
         <td class="c-act"><button class="mini ${picked ? 'on' : ''}" data-cmp="${esc(c.uid)}" title="${picked ? '移出对比' : '加入对比'}">${picked ? '✓' : '＋'}</button></td>
       </tr>`;
     }).join('');
+
+    // 行错峰淡入：只给前 12 行挂延迟，避免长列表视觉噪音
+    if (canAnimate()) stagger($$('#tbody tr.row-in'), 26);
 
     syncSortHeaders();
   }
@@ -450,32 +524,47 @@
     const X = v => pad.l + ((Math.min(v, xMax) - xMinRaw) / (xMax - xMinRaw || 1)) * iw;
     const Y = v => pad.t + ih - ((Math.min(Math.max(v, yMin), yMax) - yMin) / (yMax - yMin || 1)) * ih;
 
-    /* ---- 网格 + 刻度 ---- */
-    g.font = '10px ' + col('--sans');
-    g.strokeStyle = col('--ui-border');
-    g.lineWidth = 1;
-    for (let i = 0; i <= 4; i++) {
-      const y = pad.t + (ih / 4) * i;
-      g.beginPath(); g.moveTo(pad.l, y); g.lineTo(cssW - pad.r, y); g.stroke();
-      g.fillStyle = col('--ui-subtle');
-      g.textAlign = 'right'; g.textBaseline = 'middle';
-      g.fillText(fmtShort(yMax - ((yMax - yMin) / 4) * i), pad.l - 7, y);
-    }
-    for (let i = 0; i <= 4; i++) {
-      const x = pad.l + (iw / 4) * i;
-      g.beginPath(); g.moveTo(x, pad.t); g.lineTo(x, pad.t + ih); g.stroke();
-      g.fillStyle = col('--ui-subtle');
-      g.textAlign = 'center'; g.textBaseline = 'top';
-      g.fillText(fmtShort(xMinRaw + ((xMax - xMinRaw) / 4) * i), x, pad.t + ih + 7);
-    }
-    // 零利润基线
-    if (yMin < 0 && yMax > 0) {
-      const y0 = Y(0);
-      g.strokeStyle = col('--ui-border-strong');
-      g.setLineDash([4, 4]);
-      g.beginPath(); g.moveTo(pad.l, y0); g.lineTo(cssW - pad.r, y0); g.stroke();
-      g.setLineDash([]);
-    }
+    /* ---- 网格 + 刻度（抽成函数，动画每帧都要重画，否则会叠影） ---- */
+    const paintGrid = () => {
+      g.clearRect(0, 0, cssW, cssH);
+      g.font = '10px ' + col('--sans');
+      g.strokeStyle = col('--ui-border');
+      g.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.t + (ih / 4) * i;
+        g.beginPath(); g.moveTo(pad.l, y); g.lineTo(cssW - pad.r, y); g.stroke();
+        g.fillStyle = col('--ui-subtle');
+        g.textAlign = 'right'; g.textBaseline = 'middle';
+        g.fillText(fmtShort(yMax - ((yMax - yMin) / 4) * i), pad.l - 7, y);
+      }
+      for (let i = 0; i <= 4; i++) {
+        const x = pad.l + (iw / 4) * i;
+        g.beginPath(); g.moveTo(x, pad.t); g.lineTo(x, pad.t + ih); g.stroke();
+        g.fillStyle = col('--ui-subtle');
+        g.textAlign = 'center'; g.textBaseline = 'top';
+        g.fillText(fmtShort(xMinRaw + ((xMax - xMinRaw) / 4) * i), x, pad.t + ih + 7);
+      }
+      // 零利润基线
+      if (yMin < 0 && yMax > 0) {
+        const y0 = Y(0);
+        g.strokeStyle = col('--ui-border-strong');
+        g.setLineDash([4, 4]);
+        g.beginPath(); g.moveTo(pad.l, y0); g.lineTo(cssW - pad.r, y0); g.stroke();
+        g.setLineDash([]);
+      }
+      // 裁尾提示（画在轴外，不压数据）
+      if (clampedY || clampedX) {
+        g.font = '10px ' + col('--sans');
+        g.fillStyle = col('--ui-subtle');
+        const parts = [];
+        if (clampedY) parts.push(`纵轴封顶 ${fmtShort(yMax)}（最高 ${fmtShort(yMaxRaw)} 贴顶显示）`);
+        if (clampedX) parts.push(`横轴封顶 ${fmtShort(xMax)}（最高 ${fmtShort(xMaxRaw)} 贴右显示）`);
+        g.textAlign = 'left';
+        g.textBaseline = 'top';
+        g.fillText(parts.join('　'), pad.l, 3);
+      }
+    };
+    paintGrid();
 
     /* ---- 聚合重叠点：同坐标合并成一个气泡 ---- */
     const groups = new Map();
@@ -516,68 +605,82 @@
     // 先画大后画小：小点压在大点上才看得见
     agg.sort((a, b) => b.r - a.r);
 
-    for (const p of agg) {
-      g.beginPath();
-      g.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      if (p.locked) {
-        // 未解锁：淡填充 + 虚线边，不与可种点抢注意力
-        g.fillStyle = col('--ui-surface-solid');
-        g.globalAlpha = 0.72;
-        g.fill();
-        g.globalAlpha = 1;
-        g.strokeStyle = p.color;
-        g.lineWidth = 1.2;
-        g.setLineDash([2.5, 2.5]);
-        g.stroke();
-        g.setLineDash([]);
-      } else {
-        g.fillStyle = p.color;
-        g.globalAlpha = 0.9;
-        g.fill();
-        g.globalAlpha = 1;
-        g.strokeStyle = pageSolid;
-        g.lineWidth = 1.5;
-        g.stroke();
-        // 大叠圈（≥5）再加一圈同色描边，让它在浅色气泡链里跳出来
-        if (p.n >= 5) {
+    /** 画一批气泡；progress ∈ [0,1] 用于入场动画（半径与透明度按进度淡入） */
+    const paintBubbles = progress => {
+      for (const p of agg) {
+        // 重叠越多越晚冒出：让密集簇有种「逐渐聚拢」的感觉
+        const k = progress >= 1 ? 1 : Math.max(0, Math.min(1, (progress - p.n * 0.004) * 3));
+        if (k <= 0) continue;
+        const r = p.r * (0.55 + 0.45 * k);
+        g.beginPath();
+        g.arc(p.x, p.y, r, 0, Math.PI * 2);
+        if (p.locked) {
+          // 未解锁：淡填充 + 虚线边，不与可种点抢注意力
+          g.fillStyle = pageSolid;
+          g.globalAlpha = 0.72 * k;
+          g.fill();
+          g.globalAlpha = k;
           g.strokeStyle = p.color;
-          g.lineWidth = 2;
-          g.beginPath();
-          g.arc(p.x, p.y, p.r + 2.5, 0, Math.PI * 2);
-          g.globalAlpha = 0.45;
+          g.lineWidth = 1.2;
+          g.setLineDash([2.5, 2.5]);
           g.stroke();
+          g.setLineDash([]);
+          g.globalAlpha = 1;
+        } else {
+          g.fillStyle = p.color;
+          g.globalAlpha = 0.9 * k;
+          g.fill();
+          g.globalAlpha = 1;
+          g.strokeStyle = pageSolid;
+          g.lineWidth = 1.5;
+          g.stroke();
+          // 大叠圈（≥5）再加一圈同色描边，让它在浅色气泡链里跳出来
+          if (p.n >= 5) {
+            g.strokeStyle = p.color;
+            g.lineWidth = 2;
+            g.beginPath();
+            g.arc(p.x, p.y, r + 2.5, 0, Math.PI * 2);
+            g.globalAlpha = 0.45 * k;
+            g.stroke();
+            g.globalAlpha = 1;
+          }
+        }
+        // 重叠数 ≥3 时在点内标数字。浅色气泡上白字看不清，按底色亮度自动选深/浅字
+        if (p.n >= 3 && p.r >= 7) {
+          const hex = p.color.replace('#', '');
+          const rr = parseInt(hex.slice(0, 2), 16);
+          const gg = parseInt(hex.slice(2, 4), 16);
+          const bb = parseInt(hex.slice(4, 6), 16);
+          // 感知亮度：亮底用深字，暗底用白字
+          const lum = (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255;
+          g.fillStyle = p.locked ? col('--ui-muted') : (lum > 0.62 ? inkOnLight : col('--scatter-ink-on-dark'));
+          g.globalAlpha = k;
+          g.font = `700 ${Math.min(11, Math.round(p.r))}px ${col('--sans')}`;
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText(String(p.n), p.x, p.y + 0.5);
           g.globalAlpha = 1;
         }
       }
-      // 重叠数 ≥3 时在点内标数字。浅色气泡上白字看不清，按底色亮度自动选深/浅字
-      if (p.n >= 3 && p.r >= 7) {
-        const hex = p.color.replace('#', '');
-        const rr = parseInt(hex.slice(0, 2), 16);
-        const gg = parseInt(hex.slice(2, 4), 16);
-        const bb = parseInt(hex.slice(4, 6), 16);
-        // 感知亮度：亮底用深字，暗底用白字
-        const lum = (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255;
-        g.fillStyle = p.locked ? col('--ui-muted') : (lum > 0.62 ? inkOnLight : col('--scatter-ink-on-dark'));
-        g.font = `700 ${Math.min(11, Math.round(p.r))}px ${col('--sans')}`;
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.fillText(String(p.n), p.x, p.y + 0.5);
-      }
+    };
+
+    // 入场动画：每帧三件事 —— 清屏、重画网格、按进度画气泡
+    if (canAnimate() && !cv._drawn) {
+      const t0 = performance.now();
+      const tick = now => {
+        const p = Math.min(1, (now - t0) / 520);
+        paintGrid();
+        paintBubbles(1 - Math.pow(1 - p, 3));
+        if (p < 1) requestAnimationFrame(tick);
+        else cv._drawn = true;
+      };
+      requestAnimationFrame(tick);
+    } else {
+      paintBubbles(1);
+      cv._drawn = true;
     }
     cv._agg = agg;
     cv._hitR = 0;
-
-    /* ---- 裁尾提示：放在坐标轴外侧，不要压住数据点 ---- */
-    if (clampedY || clampedX) {
-      g.font = '10px ' + col('--sans');
-      g.fillStyle = col('--ui-subtle');
-      const parts = [];
-      if (clampedY) parts.push(`纵轴封顶 ${fmtShort(yMax)}（最高 ${fmtShort(yMaxRaw)} 贴顶显示）`);
-      if (clampedX) parts.push(`横轴封顶 ${fmtShort(xMax)}（最高 ${fmtShort(xMaxRaw)} 贴右显示）`);
-      g.textAlign = 'left';
-      g.textBaseline = 'top';
-      g.fillText(parts.join('　'), pad.l, 3);
-    }
   }
 
   /** 命中测试：在聚合气泡里找最近的一个 */
@@ -987,12 +1090,45 @@
     const saved = store.get('crop-theme');            // 安全读取，不会抛
     const sys = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     document.documentElement.dataset.theme = saved || sys;
-    $('#theme-btn').addEventListener('click', () => {
-      const cur = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+
+    /**
+     * 主题切换：用 View Transition 从点击处做圆形扩散（Chrome/Edge 支持），
+     * 不支持时退化为整体淡入。两种情况下都保证切换后重绘画布。
+     */
+    const applyTheme = (cur, evt) => {
       document.documentElement.dataset.theme = cur;
       store.set('crop-theme', cur);                   // 安全写入
       drawScatter();
       if (state.compare.length) renderCompare();
+    };
+
+    $('#theme-btn').addEventListener('click', e => {
+      const cur = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // 不支持 / 关闭动效 / 减少动效 → 直接切
+      if (!canAnimate() || reduce || typeof document.startViewTransition !== 'function') {
+        if (canAnimate() && !reduce) {
+          // 退化方案：整体淡入淡出
+          document.documentElement.classList.add('theme-fading');
+          setTimeout(() => document.documentElement.classList.remove('theme-fading'), 460);
+          applyTheme(cur, e);
+        } else {
+          applyTheme(cur, e);
+        }
+        return;
+      }
+
+      // 圆形扩散：以点击点为圆心，半径取到最远角
+      const x = e.clientX, y = e.clientY;
+      const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+      const vt = document.startViewTransition(() => applyTheme(cur, e));
+      vt.ready.then(() => {
+        document.documentElement.animate(
+          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+          { duration: 480, easing: 'cubic-bezier(.16,1,.3,1)', pseudoElement: '::view-transition-new(root)' },
+        );
+      }).catch(() => { /* 动画失败不影响已完成的主题切换 */ });
     });
   }
 

@@ -95,7 +95,7 @@
 ## 目录
 
 ```
-qq-farm-crop-guide/
+crop-leaderboard/
 ├─ index.html                      4 个页签 + 等级条 + 推荐区 + 散点图
 ├─ assets/
 │  ├─ style.css                    Token 层（官方双主题）+ 组件
@@ -164,12 +164,36 @@ node tools/serve.mjs 8080            # 5. → http://127.0.0.1:8080/
 
 悬停显示该坐标的全部作物（超过 4 个显示「等 N 种」），点击跳到测算。
 
+## 动效
+
+只动 `transform` / `opacity`（GPU 合成，不触发 layout），时长与缓动统一走 Token：
+
+| 位置 | 效果 |
+|---|---|
+| 背景 | 双层径向光晕 14s 呼吸 |
+| 统计卡 / 推荐卡 | 逐张错峰生长入场（`sprout`，带轻微回弹） |
+| 统计数字 | 从旧值补间到新值（easeOutCubic，620ms） |
+| 表格行 | 前 12 行错峰淡入；hover 整行右移 2px、作物图标轻摆 |
+| 散点图 | 气泡按进度渐次冒出（520ms），重叠越多越晚出现 |
+| 主题切换 | 从点击处圆形扩散（View Transition API） |
+| 等级变化 | 可种数量闪光反馈 |
+| 徽标 / Tab / 按钮 | 点击回弹 |
+
+**三个开关**，任一满足即全部关闭：
+
+- 系统开启「减少动态效果」（`prefers-reduced-motion: reduce`）
+- URL 加 `?noanim=1`
+- `localStorage.crop-noanim = '1'`
+
+自动化测试一律走 `?noanim=1`，避免断言读到动画中间值。
+
 ## 自检
 
 ```bash
 node tools/audit.mjs         # 静态扫描，P0/P1 必须为 0
-node tools/verify.mjs        # 端到端 38 项
-node tools/verify-levels.mjs # 单独跑 1~220 等级全覆盖
+node tools/verify.mjs        # 端到端 38 项（自动带 ?noanim=1）
+node tools/verify-levels.mjs # 1~220 等级全覆盖
+node tools/verify-anim.mjs   # 动效验收：CSS 动画真在跑 / 主题扩散 / 数字补间收尾
 node tools/measure.mjs http://127.0.0.1:8080/ 430 932   # 移动端溢出检查
 ```
 
