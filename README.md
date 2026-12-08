@@ -2,6 +2,8 @@
 
 作物收益排行 + **按等级推荐**的纯前端单页工具，零运行时依赖。数据与视觉都取自游戏本身。
 
+**在线使用** → https://asfas31.github.io/qq-farm-crop-guide/
+
 ![排行榜与经验利润分布](docs/images/screenshot-rank.jpg)
 
 <details>
@@ -93,7 +95,7 @@
 ## 目录
 
 ```
-crop-leaderboard/
+qq-farm-crop-guide/
 ├─ index.html                      4 个页签 + 等级条 + 推荐区 + 散点图
 ├─ assets/
 │  ├─ style.css                    Token 层（官方双主题）+ 组件
@@ -131,6 +133,14 @@ node tools/serve.mjs 8080            # 5. → http://127.0.0.1:8080/
 ```
 
 `data.js` / `levels.js` / `rarity.js` 都是内联脚本（`window.CROPS` 等），不是 fetch，所以**直接双击 `index.html` 也能全功能跑**。
+
+## 三种使用方式
+
+| 方式 | 说明 |
+|---|---|
+| **在线** | https://asfas31.github.io/qq-farm-crop-guide/ —— GitHub Pages 托管，打开即用 |
+| **本地文件** | clone 后双击 `index.html`，无需 Node、无需构建 |
+| **本地服务** | `node tools/serve.mjs 8080`，方便手机同局域网访问 |
 
 ## 功能
 
